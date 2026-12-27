@@ -7,6 +7,7 @@ import os
 from contextlib import suppress
 from io import StringIO
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -43,13 +44,14 @@ def test_main_print_outputs_final_ai_answer(monkeypatch, capsys):
 
 
 @pytest.mark.parametrize("mode", ["--print", "--json", "--cli"])
-def test_piped_message_preserves_indentation_and_trims_trailing_whitespace(monkeypatch, tmp_path, mode):
+def test_headless_modes_preserve_piped_input_and_only_json_emits_snapshots(monkeypatch, tmp_path, capsys, mode):
     from _agent_e2e_helpers import FakeToolCallingModel
     from _replay_fixture import prepare_hermetic_extras
     from langchain_core.messages import AIMessage
     from langgraph.checkpoint.memory import InMemorySaver
 
     from deerflow.agents.middlewares.input_sanitization_middleware import frame_untrusted_text
+    from deerflow.client import DeerFlowClient
     from deerflow.config import app_config
 
     prompts = []
@@ -74,8 +76,15 @@ def test_piped_message_preserves_indentation_and_trims_trailing_whitespace(monke
     monkeypatch.setattr("deerflow.runtime.checkpointer.provider.get_checkpointer", InMemorySaver)
     monkeypatch.setattr("deerflow.client.create_chat_model", lambda **kwargs: RecordingModel(responses=[AIMessage(content="ok")]))
     monkeypatch.setattr(cli.sys, "stdin", StringIO("  - apple\n  - banana\n\n   \n"))
-    assert cli.main([mode]) == 0
+    with patch.object(DeerFlowClient, "_serialize_message", wraps=DeerFlowClient._serialize_message) as serialize:
+        assert cli.main([mode]) == 0
     assert prompts == [frame_untrusted_text("  - apple\n  - banana")]
+    output = capsys.readouterr().out
+    if mode == "--json":
+        assert any(json.loads(line)["type"] == "values" for line in output.splitlines())
+    else:
+        assert output == "ok\n"
+        serialize.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["--print", "--json", "--cli"])

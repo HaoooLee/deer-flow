@@ -155,6 +155,15 @@ class StreamEvent:
     data: dict[str, Any] = field(default_factory=dict)
 
 
+def _stream_for_answer(client: "DeerFlowClient", message: str, *, thread_id: str | None, overrides: dict[str, Any]) -> Iterator[StreamEvent]:
+    """Skip full state snapshots for text consumers while preserving custom streams."""
+    stream = client.stream
+    # Callable wrappers can forward method attributes, including __class__.
+    if type(stream) is MethodType and stream.__self__ is client and stream.__func__ is DeerFlowClient._default_stream:
+        return client._stream_with_trace(message, thread_id=thread_id, emit_values=False, overrides=overrides)
+    return stream(message, thread_id=thread_id, **overrides)
+
+
 class _AIMessageAccumulator:
     """Accumulate text for the last content-bearing AI message id.
 
@@ -1450,15 +1459,8 @@ class DeerFlowClient:
             The accumulated text of the last AI message, or empty string
             if no AI text was produced.
         """
-        stream = self.stream
-        # Callable wrappers can forward method attributes, including __class__.
-        if type(stream) is MethodType and stream.__self__ is self and stream.__func__ is DeerFlowClient._default_stream:
-            events = self._stream_with_trace(message, thread_id=thread_id, emit_values=False, overrides=kwargs)
-        else:
-            events = stream(message, thread_id=thread_id, **kwargs)
-
         answer = _AIMessageAccumulator()
-        for event in events:
+        for event in _stream_for_answer(self, message, thread_id=thread_id, overrides=kwargs):
             answer.observe(event)
         return answer.answer()
 

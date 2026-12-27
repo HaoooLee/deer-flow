@@ -398,8 +398,11 @@ def _run_print(plan: LaunchPlan) -> int:
     try:
         session = _make_session()
         thread_id = session.resolve_thread(plan)
+
+        from deerflow.client import _stream_for_answer
+
         outcome = _RunOutcome()
-        for event in session.client.stream(message, thread_id=thread_id, **_run_overrides(plan)):
+        for event in _stream_for_answer(session.client, message, thread_id=thread_id, overrides=_run_overrides(plan)):
             outcome.observe(event)
     except Exception as exc:  # noqa: BLE001 - headless boundary: report, never traceback
         print(f"Error: {_error_text(exc)}", file=sys.stderr)
